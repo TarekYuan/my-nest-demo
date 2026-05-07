@@ -6,7 +6,7 @@ import { QueryUserDto } from './dto/query-user.dto';
 
 @Injectable()
 export class UserService {
-  constructor(private readonly prisma: PrismaService) { }
+  constructor(private readonly prisma: PrismaService) {}
 
   // ─── 创建用户 ──────────────────────────────────────────
   async create(dto: CreateUserDto) {
