@@ -8,9 +8,29 @@ import { UserModule } from './user/user.module';
 import { PrismaService } from './prisma/prisma.service';
 import { PrismaModule } from './prisma/prisma.module';
 import { PostModule } from './post/post.module';
+// ── 新增：LangChain 相关模块 ────────────────────────────
+import { ModelsModule } from './models/models.module';
+import { PromptsModule } from './prompts/prompts.module';
+import { ChainsModule } from './chains/chains.module';
+import { AgentsModule } from './agents/agents.module';
+import { MemoryModule } from './memory/memory.module';
+import { RagModule } from './rag/rag.module';
+import { FunctionCallingModule } from './function-calling/function-calling.module';
 
 @Module({
-  imports: [OrderModule, UserModule, PrismaModule, PostModule],
+  imports: [
+    OrderModule,
+    UserModule,
+    PrismaModule,
+    PostModule,
+    ModelsModule,
+    PromptsModule,
+    ChainsModule,
+    AgentsModule,
+    MemoryModule,
+    RagModule,
+    FunctionCallingModule,
+  ],
   controllers: [AppController],
   providers: [AppService, PrismaService],
 })
