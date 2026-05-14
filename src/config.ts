@@ -13,7 +13,7 @@ export const config = {
 
     // 向量化模型：mxbai-embed-large（RAG 检索用，约 669MB）
     // 拉取命令：ollama pull mxbai-embed-large
-    embedModel: 'mxbai-embed-large:latest',
+    embedModel: 'mxbai-embed-large',
 
     // 温度参数（0~1）
     // 0   = 最保守，每次输出几乎相同，适合问答/代码
