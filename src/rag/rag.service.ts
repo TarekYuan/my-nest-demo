@@ -1,19 +1,44 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import { ChatOllama, OllamaEmbeddings } from '@langchain/ollama';
+// src/rag/rag.service.ts
+// 方案三：Chroma（独立向量数据库）
+
+import { Injectable } from '@nestjs/common';
+import {
+  ChatOllama,
+  OllamaEmbeddings,
+  type ChatOllamaInput,
+} from '@langchain/ollama';
 import { ChatPromptTemplate } from '@langchain/core/prompts';
 import { StringOutputParser } from '@langchain/core/output_parsers';
 import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters';
 import { Document } from '@langchain/core/documents';
-import {
-  PGVectorStore,
-  DistanceStrategy,
-} from '@langchain/community/vectorstores/pgvector';
-import { Pool } from 'pg';
+// Chroma 集成在 @langchain/community 里
+import { Chroma } from '@langchain/community/vectorstores/chroma';
 import { config } from '../config';
 
+type OllamaThink = boolean | 'high' | 'medium' | 'low';
+
+class ChatOllamaWithThink extends ChatOllama {
+  private readonly think?: OllamaThink;
+
+  constructor(fields?: ChatOllamaInput & { think?: OllamaThink }) {
+    const { think, ...chatFields } = fields ?? {};
+    super(chatFields);
+    this.think = think;
+  }
+
+  override invocationParams(
+    options?: Parameters<ChatOllama['invocationParams']>[0],
+  ): ReturnType<ChatOllama['invocationParams']> {
+    return {
+      ...super.invocationParams(options),
+      think: this.think,
+    };
+  }
+}
+
 @Injectable()
-export class RagService implements OnModuleDestroy {
-  private llm = new ChatOllama({
+export class RagService {
+  private llm = new ChatOllamaWithThink({
     model: config.ollama.chatModel,
     baseUrl: config.ollama.baseUrl,
     temperature: 0.1,
@@ -22,40 +47,21 @@ export class RagService implements OnModuleDestroy {
   });
 
   private embeddings = new OllamaEmbeddings({
-    model: config.ollama.embedModel,
+    model: config.ollama.embedModel, // mxbai-embed-large
     baseUrl: config.ollama.baseUrl,
   });
 
-  // ✅ 关键：Pool 在 Service 层创建，整个 Service 生命周期内共用一个
-  // 不要在每个方法里创建 Pool，更不要在方法里 end() 它
-  private pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    // 连接池配置（可选，生产环境建议显式配置）
-    max: 10, // 最大连接数，根据并发量调整
-    idleTimeoutMillis: 30000, // 空闲连接 30 秒后释放
-    connectionTimeoutMillis: 5000, // 获取连接超时 5 秒
-  });
-
-  // ✅ 关键：pgVectorConfig 里传 pool 而不是 postgresConnectionOptions
-  // 传 pool → PGVectorStore 直接用这个池，不会自己创建新池，end() 就无效了
-  // 传 postgresConnectionOptions → PGVectorStore 自己创建新池，end() 会销毁它
-  private pgVectorConfig = {
-    pool: this.pool, // ← 传已有 pool，不是连接字符串
+  // Chroma 服务配置
+  private chromaConfig = {
+    // Chroma 服务地址（Docker 启动默认是 localhost:8000）
+    url: 'http://localhost:8000',
+    // Collection 名称（类似数据库里的"表名"）
     collectionName: 'rag-knowledge-base',
-    collectionTableName: 'langchain_pg_collection',
-    tableName: 'langchain_pg_embedding',
-    columns: {
-      idColumnName: 'id',
-      vectorColumnName: 'embedding',
-      contentColumnName: 'document',
-      metadataColumnName: 'cmetadata',
-    },
-    distanceStrategy: 'cosine' as DistanceStrategy,
   };
 
   private docCount = 0;
 
-  // ── 加载文档 ────────────────────────────────────────
+  // ── 加载文档到 Chroma ──────────────────────────────────
   async loadDocuments(
     documents: { id: string; content: string; source?: string }[],
   ) {
@@ -74,69 +80,61 @@ export class RagService implements OnModuleDestroy {
       allDocs.push(...chunks);
     }
 
-    // fromDocuments 内部会从 this.pool 取连接，用完自动归还
-    // 不需要手动 end()
-    await PGVectorStore.fromDocuments(
-      allDocs,
-      this.embeddings,
-      this.pgVectorConfig,
-    );
+    // Chroma.fromDocuments：
+    // 1. 连接 Chroma 服务（http://localhost:8000）
+    // 2. 如果 collection 不存在，自动创建
+    // 3. 向量化所有文档块并存入 Chroma
+    await Chroma.fromDocuments(allDocs, this.embeddings, {
+      collectionName: this.chromaConfig.collectionName,
+      url: this.chromaConfig.url,
+    });
 
     this.docCount += documents.length;
+
     return {
       success: true,
       originalDocs: documents.length,
       totalChunks: allDocs.length,
-      message: `已存入 ${documents.length} 篇文档（${allDocs.length} 个块）到 PostgreSQL`,
+      message: `已将 ${documents.length} 篇文档（${allDocs.length} 个块）存入 Chroma`,
     };
   }
 
-  // ── 纯向量检索 ────────────────────────────────────
-  async search(query: string, topK = 3) {
-    // initialize() 从 this.pool 借一个连接，查完自动归还
-    // ✅ 不需要也不应该调用 end()
-    const vectorStore = await PGVectorStore.initialize(
-      this.embeddings,
-      this.pgVectorConfig,
-    );
+  // 获取 Chroma vectorStore 实例（用于检索）
+  private async getVectorStore(): Promise<Chroma> {
+    // 连接到已有的 collection（不会清空数据）
+    return new Chroma(this.embeddings, {
+      collectionName: this.chromaConfig.collectionName,
+      url: this.chromaConfig.url,
+    });
+  }
 
+  // ── 纯向量检索 ─────────────────────────────────────────
+  async search(query: string, topK = 3) {
+    const vectorStore = await this.getVectorStore();
     const results = await vectorStore.similaritySearchWithScore(query, topK);
-    // ❌ 删掉这行：await vectorStore.end()
 
     return {
       query,
       results: results.map(([doc, score]) => ({
         content: doc.pageContent,
         source: doc.metadata.source,
-        // score 是余弦距离（越小越相关），转成相似度更直观
-        similarity: parseFloat((1 - score).toFixed(4)),
-        rawDistance: parseFloat(score.toFixed(4)),
+        score: parseFloat(score.toFixed(4)),
       })),
     };
   }
 
-  // ── 完整 RAG 问答 ─────────────────────────────────
+  // ── 完整 RAG 问答 ──────────────────────────────────────
   async query(question: string, topK = 3) {
-    const vectorStore = await PGVectorStore.initialize(
-      this.embeddings,
-      this.pgVectorConfig,
-    );
-    // ❌ 同样不要 end()
-
+    const vectorStore = await this.getVectorStore();
     const retrieved = await vectorStore.similaritySearchWithScore(
       question,
       topK,
     );
 
-    // score 是距离，越小越相关
-    // 过滤掉距离 > 0.5 的结果（相似度 < 0.5，基本不相关）
-    const filtered = retrieved.filter(([, score]) => score <= 0.5);
-
-    if (!filtered.length) {
+    if (!retrieved.length)
       return { question, answer: '知识库中没有找到相关内容', sources: [] };
-    }
 
-    const context = filtered
+    const context = retrieved
       .map(([doc], i) => `[${i + 1}] ${doc.pageContent}`)
       .join('\n\n');
 
@@ -161,65 +159,59 @@ export class RagService implements OnModuleDestroy {
     return {
       question,
       answer,
-      sources: filtered.map(([doc, score]) => ({
+      sources: retrieved.map(([doc, score]) => ({
         content: doc.pageContent,
         source: doc.metadata.source,
-        similarity: parseFloat((1 - score).toFixed(4)),
+        score: parseFloat(score.toFixed(4)),
       })),
     };
   }
 
   async getStatus() {
     try {
-      const result = await this.pool.query(
-        `SELECT COUNT(*) FROM langchain_pg_embedding
-         WHERE collection_id = (
-           SELECT uuid FROM langchain_pg_collection WHERE name = $1
-         )`,
-        [this.pgVectorConfig.collectionName],
+      // 通过 Chroma REST API 查询 collection 信息
+      const resp = await fetch(
+        `${this.chromaConfig.url}/api/v2/collections/${this.chromaConfig.collectionName}`,
       );
-      const chunkCount = parseInt(result.rows[0].count);
+      if (!resp.ok) {
+        return {
+          mode: 'Chroma',
+          loaded: false,
+          message: 'Collection 不存在，请先加载文档',
+        };
+      }
+      const data: any = await resp.json();
       return {
-        mode: 'PGVectorStore',
-        loaded: chunkCount > 0,
-        chunkCount,
-        collection: this.pgVectorConfig.collectionName,
-        message:
-          chunkCount > 0
-            ? `PostgreSQL 向量库中有 ${chunkCount} 个文档块`
-            : '向量库为空，请先加载文档',
+        mode: 'Chroma',
+        loaded: true,
+        collection: this.chromaConfig.collectionName,
+        chromaUrl: this.chromaConfig.url,
+        count: data.count ?? '未知',
+        message: `Chroma 向量库连接正常，Collection：${this.chromaConfig.collectionName}`,
       };
     } catch {
       return {
-        mode: 'PGVectorStore',
+        mode: 'Chroma',
         loaded: false,
-        message: '向量表未初始化',
+        message: `无法连接 Chroma 服务（${this.chromaConfig.url}），请确认服务已启动`,
       };
     }
   }
 
   async clearKnowledge() {
-    await this.pool.query(
-      `DELETE FROM langchain_pg_embedding
-       WHERE collection_id = (
-         SELECT uuid FROM langchain_pg_collection WHERE name = $1
-       )`,
-      [this.pgVectorConfig.collectionName],
-    );
-    await this.pool.query(
-      `DELETE FROM langchain_pg_collection WHERE name = $1`,
-      [this.pgVectorConfig.collectionName],
-    );
-    this.docCount = 0;
-    return {
-      success: true,
-      message: `已清空 collection：${this.pgVectorConfig.collectionName}`,
-    };
-  }
-
-  // ✅ NestJS 应用退出时才真正关闭连接池
-  async onModuleDestroy() {
-    await this.pool.end();
-    console.log('RagService：PostgreSQL 连接池已关闭');
+    try {
+      // 通过 Chroma REST API 删除整个 collection
+      await fetch(
+        `${this.chromaConfig.url}/api/v2/collections/${this.chromaConfig.collectionName}`,
+        { method: 'DELETE' },
+      );
+      this.docCount = 0;
+      return {
+        success: true,
+        message: `已删除 Chroma Collection：${this.chromaConfig.collectionName}`,
+      };
+    } catch (e) {
+      return { success: false, message: `清空失败：${e}` };
+    }
   }
 }
