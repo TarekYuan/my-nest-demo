@@ -1,634 +1,344 @@
-# my-nest-demo 项目架构文档
+# my-nest-demo
 
-## 一、项目概述
+基于 **NestJS v11** + **LangChain** + **Ollama** 的 AI 代理后端项目，集成 **Prisma 7** ORM 和 **PostgreSQL 18** 数据库，支持 **MCP（Model Context Protocol）** 工具调用。
 
-本项目是一个基于 **NestJS v11** 框架的 Node.js 后端应用脚手架，使用 **TypeScript** 编写，集成 **Prisma 7** ORM 和 **PostgreSQL 18** 数据库，并支持 **Docker** 容器化部署。
+## 技术栈
 
-### 技术栈
+| 分类 | 技术 | 版本 | 说明 |
+|------|------|------|------|
+| 框架 | NestJS | v11 | Node.js 企业级框架 |
+| 语言 | TypeScript | 5.7 | 类型安全的 JavaScript |
+| ORM | Prisma | 7.x | 下一代数据库 ORM |
+| 数据库 | PostgreSQL | 18 | 开源关系型数据库 |
+| AI 框架 | LangChain | 0.3.x | LLM 应用开发框架 |
+| LLM 运行时 | Ollama | - | 本地大模型运行时 |
+| 向量数据库 | Chroma | 3.x | 开源向量数据库 |
+| MCP SDK | @modelcontextprotocol/sdk | 1.29.x | 模型上下文协议 |
+| 包管理器 | pnpm | 8.x | 高性能包管理器 |
 
-| 组件 | 版本 | 说明 |
-|------|------|------|
-| 框架 | NestJS v11 | Node.js 企业级框架 |
-| 语言 | TypeScript 5.7 | 类型安全的 JavaScript 超集 |
-| 运行时 | Node.js 20 | JavaScript 运行时 |
-| ORM | Prisma 7 | 下一代数据库 ORM |
-| 数据库 | PostgreSQL 18 | 开源关系型数据库 |
-| 包管理器 | pnpm | 高性能包管理器 |
-| HTTP 平台 | Express | Web 服务器 |
-| 容器 | Docker | 容器化部署 |
-| 反向代理 | Nginx | HTTP 反向代理 |
-
-### 项目特性
-
-- ✅ **模块化架构**: 基于 NestJS 模块系统，代码组织清晰
-- ✅ **TypeScript**: 完整的类型支持，减少运行时错误
-- ✅ **Prisma 7**: 现代化 ORM，支持类型安全的数据库操作
-- ✅ **PostgreSQL**: 强大的关系型数据库，支持复杂查询
-- ✅ **Docker Compose**: 一键启动完整的开发环境
-- ✅ **RESTful API**: 标准的 REST API 设计规范
-
----
-
-## 二、系统架构
-
-### 2.1 整体架构图
+## 项目架构
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        外部请求入口                                  │
-└───────────────────────────┬─────────────────────────────────────────┘
-                            │ HTTP
-                            ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                        Nginx (反向代理)                             │
-│   - 端口: 80 (HTTP) / 443 (HTTPS)                                  │
-│   - 转发请求到 NestJS 应用                                          │
-└───────────────────────────┬─────────────────────────────────────────┘
-                            │ HTTP
-                            ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                        NestJS 应用                                  │
-│   - 端口: 3000                                                     │
-│   - 模块: AppModule, UserModule, PostModule, OrderModule           │
-│   - 控制器: UserController, PostController, OrderController        │
-│   - 服务: UserService, PostService, OrderService, PrismaService    │
-└───────────────────────────┬─────────────────────────────────────────┘
-                            │ Prisma 7 + PostgreSQL Adapter
-                            ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                     PostgreSQL 18 数据库                            │
-│   - 端口: 5432 (内部) / 5433 (外部映射)                            │
-│   - 数据库: nest-demo                                              │
-│   - 用户: postgres                                                 │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-### 2.2 模块架构
-
-```
-AppModule (根模块)
-    │
-    ├── PrismaModule      → PrismaService (数据库连接)
-    │
-    ├── UserModule        → UserController + UserService
-    │                           │
-    │                           └── 处理用户 CRUD 操作
-    │
-    ├── PostModule        → PostController + PostService
-    │                           │
-    │                           └── 处理文章 CRUD 操作
-    │
-    └── OrderModule       → OrderController + OrderService
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         外部请求入口                                    │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ HTTP
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          Nginx (可选)                                  │
+│                     端口: 80 / 443                                     │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ HTTP
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                        NestJS 应用 (端口: 3000)                         │
+│                                                                         │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐     │
+│  │   业务模块        │  │   LangChain 模块  │  │   MCP 模块       │     │
+│  │  ├─ User         │  │  ├─ Models        │  │  ├─ MCP Server   │     │
+│  │  ├─ Post         │  │  ├─ Prompts       │  │  ├─ MCP Client   │     │
+│  │  └─ Order        │  │  ├─ Chains        │  │  └─ MCP Agent    │     │
+│  └──────────────────┘  │  ├─ Agents        │  └──────────────────┘     │
+│                        │  ├─ Memory        │                           │
+│                        │  ├─ RAG           │                           │
+│                        │  ├─ Function-Call │                           │
+│                        │  └─ RAG-DB        │                           │
+│                        └──────────────────┘                           │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ Prisma 7 + PostgreSQL Adapter
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                     PostgreSQL 18 数据库 (端口: 5433)                   │
+└─────────────────────────────────────────────────────────────────────────┘
                                 │
-                                └── 处理订单相关操作
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                     Chroma 向量数据库 (端口: 8000)                      │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 2.3 数据流向
+## 模块说明
 
-```
-HTTP 请求
-    │
-    ▼
-Controller (控制器)
-    │ 接收请求，参数验证
-    ▼
-Service (服务层)
-    │ 业务逻辑处理
-    ▼
-PrismaService
-    │ 数据库操作
-    ▼
-PostgreSQL 数据库
-```
+### 业务模块
 
----
-
-## 三、项目目录结构
-
-```
-my-nest-demo/
-├── src/                          # 源代码目录
-│   ├── main.ts                   # 应用入口文件
-│   ├── app.module.ts             # 根模块
-│   ├── app.controller.ts         # 根控制器
-│   ├── app.service.ts            # 根服务
-│   ├── prisma/                   # Prisma 数据库服务
-│   │   ├── prisma.module.ts
-│   │   └── prisma.service.ts
-│   ├── user/                     # 用户模块
-│   │   ├── user.controller.ts
-│   │   ├── user.service.ts
-│   │   ├── user.module.ts
-│   │   ├── user.ts               # 用户类型定义
-│   │   └── dto/                  # 数据传输对象
-│   │       ├── create-user.dto.ts
-│   │       ├── update-user.dto.ts
-│   │       └── query-user.dto.ts
-│   ├── post/                     # 文章模块
-│   │   ├── post.controller.ts
-│   │   ├── post.service.ts
-│   │   ├── post.module.ts
-│   │   └── dto/
-│   │       ├── create-post.dto.ts
-│   │       └── update-post.dto.ts
-│   ├── order/                    # 订单模块
-│   │   ├── order.controller.ts
-│   │   ├── order.service.ts
-│   │   └── order.module.ts
-│   └── generated/                # Prisma 生成的代码（自动生成）
-│       └── prisma/
-├── prisma/                       # Prisma 配置
-│   ├── schema.prisma             # 数据库模型定义
-│   ├── migrations/               # 数据库迁移文件
-│   └── schema.prisma
-├── nginx/                        # Nginx 配置
-│   └── nginx.conf
-├── test/                         # 测试目录
-│   ├── app.e2e-spec.ts
-│   └── jest-e2e.json
-├── .dockerignore
-├── .env.docker                   # Docker 环境变量
-├── Dockerfile                    # NestJS 应用 Dockerfile
-├── docker-compose.yml            # Docker Compose 配置
-├── package.json
-├── prisma.config.ts              # Prisma 7 配置文件
-├── tsconfig.json
-├── tsconfig.build.json
-└── nest-cli.json
-```
-
----
-
-## 四、核心模块说明
-
-### 4.1 Prisma 数据库服务
-
-**文件**: `src/prisma/prisma.service.ts`
-
-**功能**: 封装 Prisma 7 数据库连接，实现模块生命周期管理。
-
-**Prisma 7 重大变化**:
-- 不再从 `@prisma/client` 直接导入，而是从生成的路径导入
-- 必须引入 Driver Adapter（如 `@prisma/adapter-pg`）
-- 需要手动创建连接池并传递给 PrismaClient
-
-```typescript
-// Prisma 7 初始化流程
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const adapter = new PrismaPg(pool);
-super({ adapter });  // 必须传递 adapter
-```
-
-### 4.2 用户模块
-
-**文件**: `src/user/`
-
-| 文件 | 说明 |
-|------|------|
-| `user.controller.ts` | REST API 控制器，处理 HTTP 请求 |
-| `user.service.ts` | 业务逻辑服务，封装数据库操作 |
-| `user.module.ts` | 模块定义，注册控制器和服务 |
-| `dto/*.ts` | 数据传输对象，用于请求参数验证 |
-
-**API 接口**:
-
-| 方法 | 路径 | 说明 |
+| 模块 | 路径 | 功能 |
 |------|------|------|
-| POST | `/user/create` | 创建用户 |
-| GET | `/user/list` | 分页查询用户列表 |
-| GET | `/user/:id` | 查询单个用户 |
-| PUT | `/user/:id` | 更新用户信息 |
-| DELETE | `/user/:id` | 删除用户 |
+| User | `src/user/` | 用户 CRUD、角色管理 |
+| Post | `src/post/` | 文章 CRUD、发布状态管理 |
+| Order | `src/order/` | 订单管理 |
 
-### 4.3 文章模块
+### LangChain 模块
 
-**文件**: `src/post/`
-
-**功能**: 文章的 CRUD 操作，支持按作者查询、发布状态管理。
-
-### 4.4 订单模块
-
-**文件**: `src/order/`
-
-**功能**: 订单相关业务逻辑（示例模块）。
-
----
-
-## 五、数据库模型
-
-### 5.1 模型关系
-
-```
-User (用户)
-    │
-    ├── id: Int (主键)
-    ├── email: String (唯一)
-    ├── name: String
-    ├── password: String
-    ├── role: String (默认: 'user')
-    └── posts: Post[] (一对多关系)
-
-Post (文章)
-    │
-    ├── id: Int (主键)
-    ├── title: String
-    ├── content: String
-    ├── published: Boolean (默认: false)
-    ├── authorId: Int (外键)
-    └── author: User (一对一关系)
-```
-
-### 5.2 Prisma Schema 配置
-
-**文件**: `prisma/schema.prisma`
-
-```prisma
-generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"  # Prisma 7 必须指定输出路径
-  moduleFormat = "cjs"                      # NestJS 需要 CommonJS 格式
-}
-
-datasource db {
-  provider = "postgresql"
-}
-```
-
-**注意**: Prisma 7 中数据库连接 URL 不再写在 schema.prisma 中，而是在 `prisma.config.ts` 中配置。
-
----
-
-## 六、安装与运行
-
-### 6.1 环境要求
-
-| 依赖 | 版本 | 说明 |
+| 模块 | 路径 | 功能 |
 |------|------|------|
-| Node.js | >= 20.x | JavaScript 运行时 |
-| pnpm | >= 8.x | 包管理器 |
-| Docker | >= 24.x | 容器运行时（可选，用于容器化部署） |
-| Docker Compose | >= 2.x | 容器编排工具（可选） |
+| Models | `src/models/` | Ollama 模型调用（基础聊天、流式输出） |
+| Prompts | `src/prompts/` | 提示词模板管理 |
+| Chains | `src/chains/` | 链式调用（LLM + Parser + Tools） |
+| Agents | `src/agents/` | AI 代理（自动工具选择） |
+| Memory | `src/memory/` | 会话记忆管理 |
+| RAG | `src/rag/` | Chroma 向量库问答 |
+| Function-Calling | `src/function-calling/` | 函数调用演示 |
+| RAG-DB | `src/rag-db/` | 数据库驱动的 RAG |
 
-### 6.2 本地开发环境
+### MCP 模块
 
-#### 步骤 1: 安装依赖
+| 模块 | 路径 | 功能 |
+|------|------|------|
+| MCP Server | `src/mcp-server/` | 工具注册与服务端（stdio 模式） |
+| MCP Client | `src/mcp-client/` | MCP 客户端调用 |
+| MCP Agent | `src/mcp-agent/` | MCP + LLM 智能代理 |
 
-```bash
-# 使用 pnpm 安装依赖
-pnpm install
+## MCP 工具列表
 
-# 安装 Prisma CLI（如果全局未安装）
-pnpm add -D prisma
-```
+MCP Server 注册了以下工具：
 
-#### 步骤 2: 配置环境变量
+| 工具名 | 描述 | 参数 |
+|--------|------|------|
+| `query_users` | 查询用户列表 | `name`(可选)、`role`(可选)、`limit`(可选) |
+| `read_file` | 读取项目文件 | `path`(必填) |
+| `write_file` | 写入文件（追加） | `path`(必填)、`content`(必填) |
+| `get_weather` | 查询城市天气 | `city`(必填) |
 
-创建 `.env` 文件：
+## 快速开始
 
-```env
-# PostgreSQL 配置
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=root
-POSTGRES_DB=nest-demo
-DATABASE_URL="postgresql://postgres:root@localhost:5432/nest-demo?schema=public"
+### 前置要求
 
-# NestJS 配置
-NODE_ENV=development
-PORT=3000
-```
+- Docker >= 24.x
+- Docker Compose >= 2.x
+- Ollama（运行本地大模型）
 
-#### 步骤 3: 启动 PostgreSQL（本地安装方式）
-
-```bash
-# 使用 Homebrew (macOS)
-brew services start postgresql
-
-# 使用 systemd (Linux)
-sudo systemctl start postgresql
-
-# 使用 Docker（推荐，无需本地安装）
-docker run -d \
-  --name postgres \
-  -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD=root \
-  -e POSTGRES_DB=nest-demo \
-  -p 5432:5432 \
-  postgres:18-alpine
-```
-
-#### 步骤 4: 执行数据库迁移
+### 启动 Ollama（必需）
 
 ```bash
-# 创建并应用迁移
-npx prisma migrate dev
+# 启动 Ollama 服务
+ollama serve
 
-# 或只应用已有迁移（生产环境）
-npx prisma migrate deploy
+# 拉取模型（首次使用）
+ollama pull qwen2:7b
+ollama pull mxbai-embed-large
 ```
 
-#### 步骤 5: 启动开发服务器
-
-```bash
-# 开发模式（热重载）
-pnpm run start:dev
-
-# 生产模式
-pnpm run build
-pnpm run start:prod
-```
-
-### 6.3 Docker 容器化部署
-
-#### 步骤 1: 确保 Docker 已安装
-
-```bash
-# 检查 Docker 版本
-docker --version
-docker-compose --version
-```
-
-#### 步骤 2: 使用 Docker Compose 启动
+### 启动服务
 
 ```bash
 # 进入项目目录
 cd my-nest-demo
 
-# 构建并启动所有服务（首次启动）
+# 构建并启动所有服务
 docker-compose up --build -d
 
-# 后续启动（无需重新构建）
+# 查看服务状态
+docker-compose ps
+```
+
+### 服务端口
+
+| 服务 | 端口 | 说明 |
+|------|------|------|
+| NestJS | 3000 | 主应用 |
+| PostgreSQL | 5433 | 数据库 |
+| Chroma | 8000 | 向量数据库（需手动启动） |
+
+### API 测试
+
+```bash
+# 健康检查
+curl http://localhost:3000/api
+
+# 获取 MCP 工具列表
+curl http://localhost:3000/mcp-agent/tools
+
+# AI 聊天
+curl -X POST http://localhost:3000/models/basic \
+  -H "Content-Type: application/json" \
+  -d '{"message": "你好"}'
+
+# RAG 问答
+curl -X POST http://localhost:3000/rag/query \
+  -H "Content-Type: application/json" \
+  -d '{"question": "NestJS 是什么？"}'
+```
+
+## 本地开发
+
+```bash
+# 安装依赖
+pnpm install
+
+# 配置环境变量
+cp .env.docker .env
+
+# 启动开发服务器
+pnpm run start:dev
+
+# 启动 MCP 服务器（单独运行）
+pnpm run start:mcp
+```
+
+## 配置说明
+
+### .env.docker 关键配置
+
+```env
+# Ollama 配置
+OLLAMA_BASE_URL=http://host.docker.internal:11434
+OLLAMA_CHAT_MODEL=qwen2:7b
+OLLAMA_EMBED_MODEL=mxbai-embed-large
+OLLAMA_TEMPERATURE=0.1
+
+# 数据库配置
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=root
+POSTGRES_DB=nest-demo
+DATABASE_URL=postgresql://postgres:root@postgres:5432/nest-demo
+
+# Chroma 配置
+CHROMA_URL=http://host.docker.internal:8000
+CHROMA_COLLECTION_NAME=nest-demo
+```
+
+## 核心功能演示
+
+### 1. AI 模型调用
+
+```bash
+# 基础聊天
+curl -X POST http://localhost:3000/models/basic \
+  -H "Content-Type: application/json" \
+  -d '{"message": "解释什么是机器学习"}'
+
+# 流式输出
+curl -N http://localhost:3000/models/stream?message=介绍NestJS
+```
+
+### 2. MCP 智能代理
+
+```bash
+# 使用 MCP Agent 查询用户
+curl -X POST http://localhost:3000/mcp-agent/run \
+  -H "Content-Type: application/json" \
+  -d '{"message": "查询所有管理员用户"}'
+
+# 电商配送助手
+curl -X POST http://localhost:3000/mcp-agent/shopping \
+  -H "Content-Type: application/json" \
+  -d '{"message": "查询用户张三的配送地址和北京天气"}'
+```
+
+### 3. RAG 知识库问答
+
+```bash
+# 加载文档到向量库
+curl -X POST http://localhost:3000/rag/load \
+  -H "Content-Type: application/json" \
+  -d '[{"id": "doc1", "content": "NestJS 是一个用于构建高效、可扩展的 Node.js 服务端应用框架。", "source": "官方文档"}]'
+
+# RAG 问答
+curl -X POST http://localhost:3000/rag/query \
+  -H "Content-Type: application/json" \
+  -d '{"question": "NestJS 是什么？"}'
+```
+
+### 4. 函数调用
+
+```bash
+# 测试函数调用
+curl -X POST http://localhost:3000/function-calling/calculate \
+  -H "Content-Type: application/json" \
+  -d '{"expression": "2 * (3 + 5)"}'
+```
+
+## Docker Compose 服务
+
+```yaml
+services:
+  postgres:    # PostgreSQL 18 数据库
+  nestjs:      # NestJS 主应用 (start:dev)
+  mcp-server:  # MCP 服务器 (start:mcp)
+  nginx:       # 反向代理 (可选，需 --profile proxy)
+```
+
+### 常用 Docker 命令
+
+```bash
+# 启动所有服务
 docker-compose up -d
 
 # 停止服务
 docker-compose down
 
-# 停止并删除数据卷
-docker-compose down -v
-```
-
-#### 步骤 3: 执行数据库迁移（首次启动）
-
-```bash
-# 在运行的容器中执行迁移
-docker exec nestjs_app npx prisma migrate deploy
-```
-
-#### 步骤 4: 访问服务
-
-| 服务 | 地址 | 说明 |
-|------|------|------|
-| NestJS API | http://localhost:3000 | 直接访问应用 |
-| Nginx | http://localhost:80 | 通过反向代理访问 |
-| PostgreSQL | localhost:5433 | 数据库外部端口 |
-
-#### Docker Compose 服务说明
-
-**docker-compose.yml** 包含三个服务：
-
-1. **postgres** - PostgreSQL 18 数据库
-   - 端口映射: `5433:5432`
-   - 数据卷: `postgres_data`（持久化存储）
-   - 健康检查: 确保数据库就绪后再启动应用
-
-2. **nestjs** - NestJS 应用
-   - 端口映射: `3000:3000`
-   - 依赖: 等待 PostgreSQL 健康检查通过
-   - 环境变量: 从 `.env.docker` 读取
-
-3. **nginx** - 反向代理
-   - 端口映射: `80:80`, `443:443`
-   - 配置文件: `./nginx/nginx.conf`
-   - 依赖: 等待 NestJS 启动
-
-### 6.4 Docker 相关命令
-
-```bash
-# 查看运行中的容器
-docker-compose ps
-
-# 查看应用日志
+# 查看日志
 docker-compose logs nestjs_app
+docker-compose logs nestjs_mcp
 
-# 查看实时日志
-docker-compose logs -f nestjs_app
-
-# 进入 NestJS 容器
+# 进入容器
 docker exec -it nestjs_app /bin/sh
 
-# 重新构建镜像
+# 重新构建
 docker-compose build nestjs
-
-# 重启单个服务
-docker-compose restart nestjs
-
-# 查看镜像大小
-docker images | grep my-nest-demo
-
-# 删除未使用的镜像
-docker image prune
 ```
 
----
+## 项目目录结构
 
-## 七、数据库操作
+```
+my-nest-demo/
+├── src/
+│   ├── main.ts                    # 应用入口
+│   ├── app.module.ts              # 根模块
+│   ├── config.ts                  # 配置文件
+│   ├── prisma/                    # Prisma 数据库服务
+│   ├── user/                      # 用户模块
+│   ├── post/                      # 文章模块
+│   ├── order/                     # 订单模块
+│   ├── models/                    # Ollama 模型调用
+│   ├── prompts/                   # 提示词管理
+│   ├── chains/                    # 链式调用
+│   ├── agents/                    # AI 代理
+│   ├── memory/                    # 记忆管理
+│   ├── rag/                       # RAG 问答
+│   ├── function-calling/          # 函数调用
+│   ├── rag-db/                    # RAG-DB
+│   ├── mcp-server/                # MCP 服务器
+│   │   ├── tools/                 # MCP 工具
+│   │   │   ├── database.tool.ts   # 数据库工具
+│   │   │   ├── file.tool.ts       # 文件工具
+│   │   │   └── weather.tool.ts    # 天气工具
+│   │   └── server.ts              # MCP 服务入口
+│   ├── mcp-client/                # MCP 客户端
+│   └── mcp-agent/                 # MCP 代理
+├── prisma/                        # Prisma 配置
+├── nginx/                         # Nginx 配置
+├── docker-compose.yml             # Docker Compose
+├── Dockerfile                     # Docker 构建
+└── package.json                   # 依赖配置
+```
 
-### 7.1 Prisma 命令
+## 开发命令
 
 ```bash
-# 初始化 Prisma（首次使用）
-npx prisma init
+# 开发模式
+pnpm run start:dev
 
-# 创建新迁移
-npx prisma migrate dev --name init
+# MCP 服务器
+pnpm run start:mcp
 
-# 应用迁移到数据库
-npx prisma migrate deploy
+# 构建生产版本
+pnpm run build
 
-# 生成 Prisma Client
-npx prisma generate
-
-# 打开 Prisma Studio（可视化数据库工具）
-npx prisma studio
-
-# 查看数据库状态
-npx prisma status
-
-# 查看迁移历史
-npx prisma migrate history
-```
-
-### 7.2 Prisma 7 配置
-
-**文件**: `prisma.config.ts`
-
-```typescript
-import 'dotenv/config';
-import { defineConfig } from 'prisma/config';
-
-export default defineConfig({
-  schema: 'prisma/schema.prisma',
-  migrations: {
-    path: 'prisma/migrations',
-  },
-  datasource: {
-    url: process.env.DATABASE_URL as string,
-  },
-});
-```
-
----
-
-## 八、测试
-
-### 8.1 运行测试
-
-```bash
-# 单元测试
+# 测试
 pnpm run test
 
-# 单元测试（监听模式）
-pnpm run test:watch
-
-# 测试覆盖率
-pnpm run test:cov
-
-# 端到端测试
-pnpm run test:e2e
-```
-
-### 8.2 测试配置
-
-- **单元测试**: 使用 Jest，匹配 `*.spec.ts` 文件
-- **端到端测试**: 使用 Jest + Supertest，匹配 `*.e2e-spec.ts` 文件
-- **测试环境**: Node.js 环境
-
----
-
-## 九、代码质量
-
-### 9.1 代码检查
-
-```bash
-# ESLint 检查
+# 代码检查
 pnpm run lint
-
-# 自动修复 ESLint 错误
-pnpm run lint --fix
-
-# Prettier 格式化
-pnpm run format
 ```
 
-### 9.2 配置文件
+## 注意事项
 
-- **ESLint**: `eslint.config.mjs`（Flat Config 格式）
-- **Prettier**: `.prettierrc`
-- **TypeScript**: `tsconfig.json`, `tsconfig.build.json`
+1. **Ollama 必须在本地运行**，Docker 容器通过 `host.docker.internal` 访问
+2. **Chroma 向量数据库**需手动启动：`docker run -p 8000:8000 chromadb/chroma`
+3. **首次启动**需要等待数据库迁移完成
+4. MCP Server 使用 stdio 模式与客户端通信，日志输出使用 `console.error`
 
----
+## License
 
-## 十、部署建议
-
-### 10.1 开发环境
-
-```bash
-# 使用 Docker Compose
-docker-compose up -d
-
-# 或本地运行
-pnpm run start:dev
-```
-
-### 10.2 生产环境
-
-```bash
-# 构建生产镜像
-docker-compose -f docker-compose.prod.yml up --build -d
-
-# 或手动构建
-pnpm run build
-pnpm run start:prod
-```
-
-### 10.3 环境变量
-
-生产环境应设置以下环境变量：
-
-| 变量 | 说明 |
-|------|------|
-| `NODE_ENV` | `production` |
-| `DATABASE_URL` | 数据库连接字符串 |
-| `PORT` | 应用端口（默认 3000） |
-
----
-
-## 十一、附录
-
-### 11.1 常用端口
-
-| 服务 | 端口 | 说明 |
-|------|------|------|
-| NestJS | 3000 | 应用端口 |
-| PostgreSQL | 5432 | 数据库默认端口 |
-| PostgreSQL (外部) | 5433 | Docker 映射端口 |
-| Nginx | 80 | HTTP 端口 |
-| Nginx | 443 | HTTPS 端口 |
-| Prisma Studio | 5555 | 数据库可视化工具 |
-
-### 11.2 故障排除
-
-**问题 1**: PostgreSQL 18 启动失败
-
-```bash
-# 错误信息: "there appears to be PostgreSQL data in /var/lib/postgresql/data"
-# 解决方案: 修改 docker-compose.yml 中的数据卷挂载路径
-volumes:
-  - postgres_data:/var/lib/postgresql  # 移除 /data
-```
-
-**问题 2**: NestJS 应用找不到 `main.js`
-
-```bash
-# 错误信息: "Cannot find module '/app/dist/main.js'"
-# 解决方案: 检查 Dockerfile 中的启动命令
-CMD ["node", "dist/src/main.js"]  # 注意路径是 dist/src/main.js
-```
-
-**问题 3**: 数据库表不存在
-
-```bash
-# 错误信息: "The table `public.users` does not exist"
-# 解决方案: 执行数据库迁移
-docker exec nestjs_app npx prisma migrate deploy
-```
-
----
-
-## 十二、项目维护
-
-### 12.1 更新依赖
-
-```bash
-# 更新所有依赖
-pnpm update
-
-# 更新特定依赖
-pnpm update @nestjs/core @prisma/client
-
-# 更新 Prisma CLI
-pnpm update prisma --dev
-```
-
-### 12.2 添加新模块
-
-```bash
-# 使用 NestJS CLI 创建新模块
-pnpm exec nest generate module <module-name>
-pnpm exec nest generate controller <module-name>
-pnpm exec nest generate service <module-name>
-```
-
----
-
-*项目版本: v0.0.1*  
-*最后更新: 2026-05-07*
+MIT

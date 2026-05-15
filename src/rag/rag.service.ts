@@ -51,12 +51,9 @@ export class RagService {
     baseUrl: config.ollama.baseUrl,
   });
 
-  // Chroma 服务配置
   private chromaConfig = {
-    // Chroma 服务地址（Docker 启动默认是 localhost:8000）
-    url: 'http://localhost:8000',
-    // Collection 名称（类似数据库里的"表名"）
-    collectionName: 'rag-knowledge-base',
+    url: config.chroma.url,
+    collectionName: config.chroma.collectionName,
   };
 
   private docCount = 0;

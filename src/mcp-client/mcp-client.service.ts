@@ -6,12 +6,22 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
 
-const tsNodeBin = require.resolve('ts-node/dist/bin.js')
-
 function getSpawnEnv(): Record<string, string> {
   return Object.fromEntries(
     Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
   )
+}
+
+function getMcpServerArgs(): string[] {
+  if (process.env.MCP_SERVER_ENTRY) {
+    return [process.env.MCP_SERVER_ENTRY]
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    return ['dist/src/mcp-server/server.js']
+  }
+
+  return [require.resolve('ts-node/dist/bin.js'), 'src/mcp-server/server.ts']
 }
 
 @Injectable()
@@ -27,7 +37,7 @@ export class McpClientService implements OnModuleInit, OnModuleDestroy {
 
     this.transport = new StdioClientTransport({
       command: process.execPath,
-      args: [tsNodeBin, 'src/mcp-server/server.ts'],
+      args: getMcpServerArgs(),
       env: getSpawnEnv(),
     })
 

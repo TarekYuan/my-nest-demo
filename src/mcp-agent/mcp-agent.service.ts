@@ -17,7 +17,6 @@ import { config } from '../config'
 
 type OllamaThink = boolean | 'high' | 'medium' | 'low'
 type McpToolDefinition = Awaited<ReturnType<Client['listTools']>>['tools'][number]
-const tsNodeBin = require.resolve('ts-node/dist/bin.js')
 
 function getSpawnEnv(): Record<string, string> {
   return Object.fromEntries(
@@ -25,6 +24,18 @@ function getSpawnEnv(): Record<string, string> {
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   )
+}
+
+function getMcpServerArgs(): string[] {
+  if (process.env.MCP_SERVER_ENTRY) {
+    return [process.env.MCP_SERVER_ENTRY]
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    return ['dist/src/mcp-server/server.js']
+  }
+
+  return [require.resolve('ts-node/dist/bin.js'), 'src/mcp-server/server.ts']
 }
 
 function formatMcpResult(response: CallToolResult): string {
@@ -93,7 +104,7 @@ export class McpAgentService implements OnModuleInit, OnModuleDestroy {
 
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [tsNodeBin, 'src/mcp-server/server.ts'],
+      args: getMcpServerArgs(),
       env: getSpawnEnv(),
     })
 
